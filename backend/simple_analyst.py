@@ -209,17 +209,42 @@ def analyze_query(message: str, df: pd.DataFrame) -> dict:
         
     # Intent 6: "Summary" or "Total"
     if "summary" in msg or "total" in msg or "dashboard" in msg:
-        rev = df['revenue'].sum() if 'revenue' in df.columns else 0
-        exp = df['expenses'].sum() if 'expenses' in df.columns else 0
-        profit = rev - exp
+        # 1. Revenue
+        rev = 0
+        if 'revenue' in df.columns: rev = df['revenue'].sum()
+        elif 'sales' in df.columns: rev = df['sales'].sum()
+        elif 'amount' in df.columns and 'type' in df.columns:
+            rev = df[df['type'].str.lower() == 'income']['amount'].sum()
+
+        # 2. COGS
+        cogs = df['cogs'].sum() if 'cogs' in df.columns else 0
+
+        # 3. Operating Expenses
+        exp = 0
+        if 'expenses' in df.columns: exp += df['expenses'].sum()
+        if 'amount' in df.columns and 'type' in df.columns:
+             exp += df[df['type'].str.lower() == 'expense']['amount'].sum()
+
+        profit = rev - cogs - exp
+        
+        # Prepare Cards
+        cards = [
+             {"type": "card", "props": {"title": "Revenue", "value": f"OMR {rev:,.2f}"}}
+        ]
+        
+        if cogs > 0:
+            cards.append({"type": "card", "props": {"title": "Cost of Goods (COGS)", "value": f"OMR {cogs:,.2f}"}})
+            
+        cards.append({"type": "card", "props": {"title": "Operating Expenses", "value": f"OMR {exp:,.2f}"}})
+        cards.append({"type": "card", "props": {"title": "Net Profit", "value": f"OMR {profit:,.2f}", "valueClassName": "text-green-600" if profit >= 0 else "text-red-600"}})
+
+        # Determine Grid Columns
+        cols = 4 if cogs > 0 else 3
+
         return {
             "type": "layout-grid",
-             "props": {"className": "grid grid-cols-3 gap-4"},
-             "children": [
-                 {"type": "card", "props": {"title": "Revenue", "value": f"OMR {rev:,.2f}"}},
-                 {"type": "card", "props": {"title": "Expenses", "value": f"OMR {exp:,.2f}"}},
-                 {"type": "card", "props": {"title": "Net Profit", "value": f"OMR {profit:,.2f}", "valueClassName": "text-green-600"}}
-             ]
+             "props": {"className": f"grid grid-cols-2 md:grid-cols-{cols} gap-4"},
+             "children": cards
         }
 
     # Intent 7: "Compare" - Conversational Flow
@@ -328,8 +353,302 @@ def analyze_query(message: str, df: pd.DataFrame) -> dict:
         except Exception as e:
              return text_response(f"Error processing dates: {str(e)}")
 
+    # Intent 8: Category Drill-down "Expenses for [Category]"
+    if "expenses for" in msg or "details for" in msg:
+        # Extract potential category
+        # Naive approach: check which category from the dataframe is present in the message
+        found_category = None
+        if 'category' in df.columns:
+            unique_cats = df['category'].unique()
+            for cat in unique_cats:
+                if str(cat).lower() in msg:
+                    found_category = cat
+                    break
+        
+        if found_category:
+            # Filter Data
+            subset = df[df['category'] == found_category]
+            
+            # Sort by expenses/amount
+            sort_col = 'expenses' if 'expenses' in subset.columns else 'amount'
+            if sort_col in subset.columns:
+                subset = subset.sort_values(by=sort_col, ascending=False).head(10)
+            
+            # Prepare Table
+            records = subset[['date', 'description', sort_col]].to_dict(orient='records')
+            formatted_records = []
+            for r in records:
+                formatted_records.append({
+                    "Date": str(r.get('date', '-')),
+                    "Description": str(r.get('description', 'Unknown')),
+                    "Amount": f"OMR {float(r.get(sort_col, 0)):,.2f}"
+                })
+
+            return {
+                "type": "card",
+                "props": {"title": f"Top Expenses: {found_category}", "className": "p-4 bg-white rounded-xl shadow-sm"},
+                "children": [
+                    {
+                        "type": "table",
+                        "props": {
+                            "data": formatted_records,
+                            "columns": [
+                                {"key": "Date", "label": "Date"},
+                                {"key": "Description", "label": "Description"},
+                                {"key": "Amount", "label": "Amount"}
+                            ]
+                        }
+                    }
+                ]
+            }
+        else:
+             return text_response("I couldn't identify which category you want to see. Please specify the exact category name.")
+
+    # Intent 9: "Most Profitable Products"
+    if "profitable product" in msg or "profit by product" in msg:
+        if 'revenue' not in df.columns:
+            return text_response("I need 'Revenue' data to calculate product profitability.")
+        
+        # Determine grouping column
+        groupby_col = 'part number' if 'part number' in df.columns else 'description'
+        if groupby_col not in df.columns: groupby_col = 'product'
+        
+        if groupby_col in df.columns:
+            # Calculate Profit per Product
+            # Profit = Revenue - COGS (if available)
+            # If COGS missing, we warn user or just show Revenue (which is technically not profit)
+            
+            temp_df = df.copy()
+            if 'cogs' not in temp_df.columns:
+                temp_df['cogs'] = 0
+            
+            temp_df['gross_profit'] = temp_df['revenue'] - temp_df['cogs']
+            
+            prod_profit = temp_df.groupby(groupby_col)['gross_profit'].sum().sort_values(ascending=False).head(10)
+            
+            chart_data = [{"name": str(p)[:15] + "...", "value": float(v)} for p, v in prod_profit.items()]
+            
+            return {
+                "type": "card",
+                "props": {"title": "Top 10 Most Profitable Products", "className": "p-4 bg-white rounded-xl shadow-sm"},
+                "children": [
+                     {
+                        "type": "chart",
+                        "props": {
+                            "type": "bar",
+                            "data": chart_data,
+                            "height": 300,
+                            "colors": ["#10B981"] # Green
+                        }
+                    },
+                     {
+                        "type": "text", 
+                        "props": {"content": "Profit calculated as Revenue - COGS.", "className": "mt-2 text-xs text-gray-400"}
+                    }
+                ]
+            }
+        else:
+             return text_response("I couldn't find a Product or Description column.")
+
+    # Intent 10: "Slow Moving" / "Low Stock"
+    if "low stock" in msg or "slow moving" in msg or "least sold" in msg:
+        if 'quantity' not in df.columns:
+            return text_response("I need a 'Quantity' column to identify slow moving items.")
+        
+        groupby_col = 'part number' if 'part number' in df.columns else 'description'
+        if groupby_col in df.columns:
+            # Group by product, sum quantity, sort ASCENDING
+            slow_movers = df.groupby(groupby_col)['quantity'].sum().sort_values(ascending=True).head(10)
+            
+            # Filter out non-positives just in case
+            slow_movers = slow_movers[slow_movers > 0]
+            
+            table_data = [{"Product": str(k), "Qty Sold": str(int(v))} for k, v in slow_movers.items()]
+            
+            return {
+                "type": "card",
+                "props": {"title": "Slow Moving Items (Least Sold)", "className": "p-4 bg-white rounded-xl shadow-sm"},
+                "children": [
+                     {
+                        "type": "table",
+                        "props": {
+                            "data": table_data,
+                            "columns": [{"key": "Product", "label": "Product"}, {"key": "Qty Sold", "label": "Total Qty Sold"}]
+                        }
+                    }
+                ]
+            }
+        else:
+             return text_response("I need a Product column to identify items.")
+
+    # Intent 11: "Highest Spending Month"
+    if "highest spending" in msg or "max expense" in msg or "peak expense" in msg:
+        if 'date' not in df.columns or ('expenses' not in df.columns and 'amount' not in df.columns):
+             return text_response("I need Date and Expenses columns.")
+        
+        try:
+             temp_df = df.copy()
+             temp_df['date'] = pd.to_datetime(temp_df['date'], errors='coerce')
+             temp_df = temp_df.dropna(subset=['date'])
+             temp_df['month'] = temp_df['date'].dt.strftime('%B %Y') # e.g. January 2024
+             
+             # Calculate expenses column
+             if 'expenses' not in temp_df.columns:
+                  # Use amount where type is expense
+                  if 'type' in temp_df.columns:
+                      temp_df['expenses'] = temp_df.apply(lambda x: x['amount'] if str(x['type']).lower() == 'expense' else 0, axis=1)
+                  else:
+                      return text_response("I can't distinguish expenses from income.")
+
+             monthly_exp = temp_df.groupby('month')['expenses'].sum().sort_values(ascending=False)
+             
+             if monthly_exp.empty:
+                 return text_response("No expense data found.")
+                 
+             top_month = monthly_exp.index[0]
+             top_val = monthly_exp.iloc[0]
+             
+             return {
+                "type": "card",
+                "props": {"title": "Highest Spending Month", "value": f"{top_month}", "className": "p-4 bg-white rounded-xl shadow-sm"},
+                "children": [
+                    {
+                        "type": "text",
+                        "props": {"content": f"Total Expenses: OMR {top_val:,.2f}", "className": "text-xl font-bold text-red-500"}
+                    }
+                ]
+            }
+        except Exception as e:
+            return text_response(f"Error calculating max expense: {str(e)}")
+
+    # Intent 12: "Customer Profitability"
+    if "customer profitability" in msg or "profitable customer" in msg:
+        if 'category' not in df.columns:
+             return text_response("I need a Partner/Category column.")
+        
+        # Profit = Revenue - COGS per customer
+        temp_df = df.copy()
+        if 'cogs' not in temp_df.columns: temp_df['cogs'] = 0
+        if 'revenue' not in temp_df.columns: 
+             if 'sales' in temp_df.columns: temp_df['revenue'] = temp_df['sales']
+             elif 'amount' in temp_df.columns: # fallback
+                 temp_df['revenue'] = temp_df.apply(lambda x: x['amount'] if str(x.get('type', '')).lower() == 'income' else 0, axis=1)
+             else:
+                 temp_df['revenue'] = 0
+
+        temp_df['cust_profit'] = temp_df['revenue'] - temp_df['cogs']
+        
+        cust_profit = temp_df.groupby('category')['cust_profit'].sum().sort_values(ascending=False).head(10)
+        
+        chart_data = [{"name": str(c)[:15] + "...", "value": float(v)} for c, v in cust_profit.items()]
+
+        return {
+            "type": "card",
+            "props": {"title": "Most Profitable Customers", "className": "p-4 bg-white rounded-xl shadow-sm"},
+            "children": [
+                 {
+                    "type": "chart",
+                    "props": {
+                        "type": "bar",
+                        "data": chart_data,
+                        "height": 300,
+                        "colors": ["#10B981"]
+                    }
+                }
+            ]
+        }
+
+    # Intent 13: "Sales Forecast"
+    if "forecast" in msg or "predict" in msg or "next month" in msg:
+        if 'date' not in df.columns or 'revenue' not in df.columns:
+             # Try standard map
+             if 'sales' in df.columns: target = 'sales'
+             elif 'amount' in df.columns: target = 'amount' # risky
+             else: return text_response("I need Date and Revenue/Sales data to forecast.")
+             df['revenue'] = df[target] if 'revenue' not in df.columns else df['revenue']
+
+        try:
+             temp_df = df.copy()
+             temp_df['date'] = pd.to_datetime(temp_df['date'], errors='coerce')
+             temp_df = temp_df.dropna(subset=['date'])
+             temp_df = temp_df.sort_values('date')
+             
+             # Group by Month
+             monthly_rev = temp_df.groupby(temp_df['date'].dt.to_period('M'))['revenue'].sum()
+             
+             if len(monthly_rev) < 3:
+                 return text_response("I need at least 3 months of data to generate a reliable forecast.")
+             
+             # Calculate simple growth rate
+             # (Last Month - First Month) / First Month ... or Avg Monthly Growth
+             # Let's do Avg Monthly Growth Rate
+             pct_changes = monthly_rev.pct_change().dropna()
+             avg_growth = pct_changes.mean()
+             
+             last_month_val = monthly_rev.iloc[-1]
+             next_month_val = last_month_val * (1 + avg_growth)
+             
+             trend_text = "growing" if avg_growth > 0 else "declining"
+             color = "text-green-600" if avg_growth > 0 else "text-red-600"
+             
+             return {
+                "type": "card",
+                "props": {"title": "Sales Forecast (Next Month)", "className": "p-4 bg-white rounded-xl shadow-sm"},
+                "children": [
+                    {
+                        "type": "text",
+                        "props": {"content": f"OMR {next_month_val:,.2f}", "className": f"text-3xl font-bold {color} mb-2"}
+                    },
+                    {
+                        "type": "text",
+                        "props": {"content": f"Based on an average monthly growth of {avg_growth*100:.1f}%. Sales are {trend_text}.", "className": "text-gray-500"}
+                    }
+                ]
+            }
+             
+        except Exception as e:
+            return text_response(f"Error forecasting: {str(e)}")
+    # Intent 14: "Daily Trend"
+    if "daily" in msg or "day by day" in msg:
+        if 'date' not in df.columns:
+            return text_response("I couldn't find a 'Date' column.")
+            
+        try:
+             temp_df = df.copy()
+             temp_df['date'] = pd.to_datetime(temp_df['date'], errors='coerce')
+             temp_df = temp_df.dropna(subset=['date'])
+             temp_df = temp_df.sort_values('date')
+             
+             # Group by Date string (YYYY-MM-DD)
+             temp_df['day_str'] = temp_df['date'].dt.strftime('%Y-%m-%d')
+             
+             daily_rev = temp_df.groupby('day_str')['revenue'].sum()
+             
+             chart_data = [{"name": day, "value": float(val)} for day, val in daily_rev.items()]
+             
+             # If too many data points (e.g > 30), maybe just show last 30?
+             if len(chart_data) > 60:
+                 chart_data = chart_data[-60:] # Last 2 months roughly
+             
+             return {
+                "type": "card",
+                "props": {"title": "Daily Revenue Trend", "className": "p-4 bg-white rounded-xl shadow-sm"},
+                "children": [
+                     {
+                        "type": "line-chart",
+                        "props": {
+                            "data": chart_data,
+                            "height": 300,
+                            "colors": ["#EC4899"] # Pink/Magenta
+                        }
+                    }
+                ]
+            }
+        except Exception as e:
+            return text_response(f"Error calculating daily trend: {str(e)}")
+
     # Default
-    return text_response("Try asking: 'Show trend', 'Top customers', 'Best selling products', 'Margins', or 'Compare monthly'.")
+    return text_response("Try asking: 'Show trend', 'Top customers', 'Best selling products', 'Margins', 'Compare monthly', 'Show daily trend', or 'Expenses for [Category Name]'.")
 
 def text_response(text: str):
     return {

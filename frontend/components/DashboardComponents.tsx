@@ -61,7 +61,13 @@ export const ChartComponent = ({ data, colors, height }: any) => {
                     <Tooltip
                         cursor={{ fill: '#F3F4F6' }}
                         contentStyle={{ borderRadius: '8px', border: 'none', boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)' }}
-                        formatter={(value: any) => [`OMR ${(value || 0).toLocaleString()}`, '']}
+                        formatter={(value: any, name: any, props: any) => {
+                            const formattedVal = `OMR ${(value || 0).toLocaleString()}`;
+                            if (props && props.payload && props.payload.invoice_count) {
+                                return [formattedVal, `Revenue (${props.payload.invoice_count} Invoices)`];
+                            }
+                            return [formattedVal, ''];
+                        }}
                     />
                     <Bar dataKey="value" radius={[4, 4, 0, 0]}>
                         {data.map((entry: any, index: number) => (
@@ -74,7 +80,7 @@ export const ChartComponent = ({ data, colors, height }: any) => {
     );
 };
 
-export const PieChartComponent = ({ data, colors, height }: any) => {
+export const PieChartComponent = ({ data, colors, height, onAction }: any) => {
     return (
         <div style={{ height: height || 300, width: '100%' }}>
             <ResponsiveContainer width="100%" height="100%">
@@ -87,6 +93,12 @@ export const PieChartComponent = ({ data, colors, height }: any) => {
                         outerRadius={80}
                         paddingAngle={5}
                         dataKey="value"
+                        onClick={(data) => {
+                            if (onAction && data.name) {
+                                onAction("query", `Show expenses for ${data.name}`);
+                            }
+                        }}
+                        cursor="pointer"
                     >
                         {data.map((entry: any, index: number) => (
                             <Cell key={`cell-${index}`} fill={colors?.[index % colors.length] || '#4F46E5'} />
@@ -222,8 +234,8 @@ export const UploadZone = ({ title, description, onUpload }: any) => {
                 <button
                     onClick={() => setIsMultiple(false)}
                     className={`px-4 py-2 text-sm font-medium rounded-lg transition-colors ${!isMultiple
-                            ? 'bg-indigo-600 text-white shadow-sm'
-                            : 'bg-white text-gray-700 border border-gray-300 hover:bg-gray-50'
+                        ? 'bg-indigo-600 text-white shadow-sm'
+                        : 'bg-white text-gray-700 border border-gray-300 hover:bg-gray-50'
                         }`}
                 >
                     Single Month
@@ -231,8 +243,8 @@ export const UploadZone = ({ title, description, onUpload }: any) => {
                 <button
                     onClick={() => setIsMultiple(true)}
                     className={`px-4 py-2 text-sm font-medium rounded-lg transition-colors ${isMultiple
-                            ? 'bg-indigo-600 text-white shadow-sm'
-                            : 'bg-white text-gray-700 border border-gray-300 hover:bg-gray-50'
+                        ? 'bg-indigo-600 text-white shadow-sm'
+                        : 'bg-white text-gray-700 border border-gray-300 hover:bg-gray-50'
                         }`}
                 >
                     Multiple Months

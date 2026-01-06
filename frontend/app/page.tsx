@@ -12,6 +12,7 @@ export default function Home() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showChat, setShowChat] = useState(false);
+  const [initialQuery, setInitialQuery] = useState<string | undefined>(undefined);
 
   // Initial state: Show Upload Zone
   const initialSchema: SDUIComponent = {
@@ -31,6 +32,13 @@ export default function Home() {
   useEffect(() => {
     setUiData(initialSchema);
   }, []);
+
+  const handleAction = (action: string, payload: any) => {
+    if (action === 'query') {
+      setInitialQuery(payload);
+      setShowChat(true);
+    }
+  };
 
   const handleUpload = async (files: FileList) => {
     if (!files || files.length === 0) return;
@@ -59,7 +67,12 @@ export default function Home() {
       // Backend returns the dashboard view, but we are switching to chat now.
       // We assume if 200 OK, the backend has stored the dataframe.
       console.log("Files processed successfully. Switching to Chat.");
-      setShowChat(true);
+      // Note: We could stay on Dashboard here, but we default to chat for now.
+      // Or we can stay on Dashboard and let user navigate?
+      // For now, let's show the Dashboard first (returned by analyze), then they can click to chat.
+      const data = await res.json();
+      setUiData(data);
+      setShowChat(false); // Stay on dashboard initially so they see the charts!
 
     } catch (err: any) {
       console.error("Upload error details:", err);
@@ -70,7 +83,7 @@ export default function Home() {
   };
 
   if (showChat) {
-    return <ChatInterface />;
+    return <ChatInterface initialQuery={initialQuery} onBack={() => setShowChat(false)} />;
   }
 
   if (!uiData) return null;
@@ -107,7 +120,20 @@ export default function Home() {
         </div>
       )}
 
-      <A2UIRenderer component={uiData} onUpload={handleUpload} />
+      <A2UIRenderer component={uiData} onUpload={handleUpload} onAction={handleAction} />
+
+      {/* Floating Chat Button - Only show if data is loaded (not upload zone) */}
+      {uiData?.children?.[0]?.type !== 'upload-zone' && (
+        <button
+          onClick={() => setShowChat(true)}
+          className="fixed bottom-8 right-8 bg-indigo-600 text-white p-4 rounded-full shadow-lg hover:bg-indigo-700 transition-all flex items-center space-x-2 z-40"
+        >
+          <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
+          </svg>
+          <span className="font-medium">Ask AI</span>
+        </button>
+      )}
     </main>
   );
 }

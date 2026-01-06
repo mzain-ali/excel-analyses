@@ -13,7 +13,7 @@ const componentMap: Record<string, React.FC<any>> = {
     'text': TextComponent,
 };
 
-export function A2UIRenderer({ component, onUpload }: { component: SDUIComponent; onUpload?: (files: FileList) => void }) {
+export function A2UIRenderer({ component, onUpload, onAction }: { component: SDUIComponent; onUpload?: (files: FileList) => void; onAction?: (action: string, payload: any) => void }) {
     const Component = componentMap[component.type];
 
     if (!Component) {
@@ -22,9 +22,9 @@ export function A2UIRenderer({ component, onUpload }: { component: SDUIComponent
     }
 
     return (
-        <Component {...component.props} onUpload={onUpload}>
+        <Component {...component.props} onUpload={onUpload} onAction={onAction}>
             {component.children?.map((child, idx) => (
-                <A2UIRenderer key={idx} component={child} onUpload={onUpload} />
+                <A2UIRenderer key={idx} component={child} onUpload={onUpload} onAction={onAction} />
             ))}
         </Component>
     );
