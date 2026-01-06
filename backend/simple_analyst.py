@@ -105,9 +105,38 @@ def analyze_query(message: str, df: pd.DataFrame) -> dict:
          if not groupby_col:
               return text_response("I couldn't find 'Partner Name' or 'Category' column.")
          
-         top_customers = df.groupby(groupby_col)['revenue'].sum().sort_values(ascending=False).head(10)
+         if not groupby_col:
+              return text_response("I couldn't find 'Partner Name' or 'Category' column.")
          
-         chart_data = [{"name": str(c)[:15] + "...", "value": float(v)} for c, v in top_customers.items()]
+         # Determine aggregation columns
+         rev_col = 'revenue' if 'revenue' in df.columns else ('sales' if 'sales' in df.columns else 'amount')
+         inv_col = 'invoice_id' if 'invoice_id' in df.columns else None
+         
+         aggs = {rev_col: 'sum'}
+         if inv_col: aggs[inv_col] = 'nunique'
+         
+         # Filter by income if using generic amount column
+         if rev_col == 'amount' and 'type' in df.columns:
+             cust_df = df[df['type'].str.lower() == 'income']
+         else:
+             cust_df = df
+             
+         try:
+             top_cust_df = cust_df.groupby(groupby_col).agg(aggs)
+             top_cust_df = top_cust_df.rename(columns={rev_col: 'value', inv_col: 'invoice_count'})
+             
+             # Sort
+             dataset = top_cust_df.sort_values(by='value', ascending=False).head(10)
+             
+             chart_data = []
+             for cat, row in dataset.iterrows():
+                 item = {"name": str(cat)[:15] + "...", "value": float(row['value'])}
+                 if 'invoice_count' in row:
+                     item['invoice_count'] = int(row['invoice_count'])
+                 chart_data.append(item)
+
+         except Exception as e:
+             return text_response(f"Error analyzing customers: {str(e)}")
          
          return {
             "type": "card",

@@ -43,3 +43,12 @@ You can ask the AI Analyst any of the following questions:
 *   **Backend**: Python, FastAPI, Pandas
 *   **AI**: Heuristic-based NLP (Simple Analyst Engine)
 
+## 💻 Developer Commands
+
+### Start the Server
+*   **Backend**: `py -m uvicorn main:app --reload --port 8000` (Run in `backend/` folder)
+*   **Frontend**: `npm run dev` (Run in `frontend/` folder)
+
+### Restarting
+*   **Kill Server**: `taskkill /F /IM python.exe` (Windows) or `Ctrl+C`
+*   **Restart**: Kill the server first, then run the start command again.
