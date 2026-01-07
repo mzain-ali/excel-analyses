@@ -25,7 +25,15 @@ def process_business_data(file_bytes: bytes) -> tuple:
             'invoice/bill date': 'date',
             'expense date': 'date',
             'invoice partner display name': 'category', 
-            'invoice number': 'invoice_id' 
+            'invoice number': 'invoice_id',
+            # --- Credit Note Mappings ---
+            'credit note lines/total': 'revenue_cn', 
+            'credit note lines/product/cost': 'unit_cost_cn',
+            'credit note lines/quantity': 'quantity_cn',
+            'credit note partner display name': 'category_cn', 
+            'credit note lines/number': 'invoice_id_cn',
+            'credit note/bill date': 'date_cn',
+            'total': 'revenue'
         }
         
         if is_expense_file:
@@ -33,7 +41,7 @@ def process_business_data(file_bytes: bytes) -> tuple:
             column_mapping['total'] = 'expenses'
         else:
             print("Detected Sales/Income File Configuration")
-            column_mapping['total'] = 'revenue' 
+            # column_mapping['total'] = 'revenue' 
 
         df = df.rename(columns=column_mapping)
         print(f"Columns after mapping: {df.columns.tolist()}")
@@ -49,9 +57,60 @@ def process_business_data(file_bytes: bytes) -> tuple:
             return 0
 
         # Clean numeric columns
-        for col in ['revenue', 'expenses', 'sales', 'unit_cost', 'amount', 'quantity', 'cogs']:
+        numeric_cols = ['revenue', 'expenses', 'sales', 'unit_cost', 'amount', 'quantity', 'cogs', 
+                        'revenue_cn', 'quantity_cn', 'unit_cost_cn']
+        for col in numeric_cols:
             if col in df.columns:
                 df[col] = df[col].apply(clean_currency)
+
+        # --- LOGIC: Handle Credit Notes (Coalesce & Negate) ---
+        # 1. Negate Revenue and Quantity for CNs
+        if 'revenue_cn' in df.columns:
+             df['revenue_cn'] = df['revenue_cn'] * -1
+        if 'quantity_cn' in df.columns:
+             df['quantity_cn'] = df['quantity_cn'] * -1
+
+        # 2. Extract Separate Metrics (Gross Sales vs Returns)
+        # Assuming 'revenue' currently holds Gross Sales (from Sales sheet)
+        # And 'revenue_cn' holds Returns (from CN sheet, already negated)
+        
+        # Initialize columns if they don't exist
+        if 'gross_sales' not in df.columns: df['gross_sales'] = 0.0
+        if 'sales_returns' not in df.columns: df['sales_returns'] = 0.0
+
+        if 'revenue' in df.columns:
+            # Bug Fix: If this is a Credit Note row (has 'revenue_cn'), the 'revenue' column
+            # might have caught the 'Total' from the CN sheet. We must ignore it for Gross Sales.
+            # Only count 'revenue' if it's NOT a CN row (or if we strictly separate them).
+            
+            if 'revenue_cn' in df.columns:
+                 # Identify CN rows
+                 is_cn = df['revenue_cn'].notna() & (df['revenue_cn'] != 0)
+                 # Zero out 'revenue' (Gross) for these rows so they don't count as Sales
+                 df.loc[is_cn, 'revenue'] = 0
+            
+            # Current 'revenue' is purely from Sales sheet -> Gross Sales
+            df['gross_sales'] = df['revenue'].fillna(0)
+        
+        if 'revenue_cn' in df.columns:
+            # Current 'revenue_cn' is purely from CN sheet -> Returns (Negative)
+            # For reporting, we usually show Returns as a positive number "Returns: $200"
+            df['sales_returns'] = df['revenue_cn'].fillna(0).abs()
+
+        # 3. Coalesce into Net Revenue
+        for main, cn in [('revenue', 'revenue_cn'), ('quantity', 'quantity_cn')]:
+            if cn in df.columns:
+                if main not in df.columns: df[main] = 0.0
+                df[main] = df[main].fillna(0) + df[cn].fillna(0) # Revenue + (-Returns) = Net Sales
+                df = df.drop(columns=[cn])
+
+        for main, cn in [('invoice_id', 'invoice_id_cn'), ('date', 'date_cn'), 
+                         ('category', 'category_cn'), ('unit_cost', 'unit_cost_cn')]:
+            if cn in df.columns:
+                if main not in df.columns: df[main] = pd.NA
+                df[main] = df[main].combine_first(df[cn])
+                df = df.drop(columns=[cn])
+        # --------------------------------------------------------
         
         # --- DATA CLEANING: Propagate Header Info ---
         # Fixes issue where "Top Customers" stats are wrong because only 
@@ -73,7 +132,7 @@ def process_business_data(file_bytes: bytes) -> tuple:
         return dashboard_data, df
     except Exception as e:
         print(f"Error processing file: {e}")
-        return {"data_exists": False, "error": str(e)}
+        return {"data_exists": False, "error": str(e)}, None
 
 def generate_dashboard_data(df: pd.DataFrame) -> dict:
     """
@@ -108,6 +167,13 @@ def generate_dashboard_data(df: pd.DataFrame) -> dict:
         if 'amount' in df.columns and 'type' in df.columns:
              opex += df[df['type'].str.lower() == 'expense']['amount'].sum()
 
+        # 4. Gross Sales & Returns (New for detailed breakdown)
+        gross_sales = df['gross_sales'].sum() if 'gross_sales' in df.columns else revenue
+        returns = df['sales_returns'].sum() if 'sales_returns' in df.columns else 0.0  
+
+        # Recalculate Net Sales explicitly if needed, but 'revenue' variable above should already be Net.
+        # Let's trust 'revenue' from DF which is now Net Sales.
+        
         gross_margin = revenue - cogs
         net_profit = gross_margin - opex
         
@@ -203,6 +269,8 @@ def generate_dashboard_data(df: pd.DataFrame) -> dict:
 
         return {
             "revenue": float(revenue) if not pd.isna(revenue) else 0.0,
+            "gross_sales": float(gross_sales),
+            "returns": float(returns),
             "cogs": float(cogs) if not pd.isna(cogs) else 0.0,
             "gross_margin": float(gross_margin) if not pd.isna(gross_margin) else 0.0,
             "expenses": float(opex) if not pd.isna(opex) else 0.0,

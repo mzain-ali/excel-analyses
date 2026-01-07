@@ -19,7 +19,9 @@ def build_dashboard_view(data: dict) -> dict:
             ]
         }
 
-    revenue = data.get("revenue", 0)
+    revenue = data.get("revenue", 0) # Net Sales
+    gross_sales = data.get("gross_sales", revenue) # Default to net if gross missing
+    returns = data.get("returns", 0)
     cogs = data.get("cogs", 0)
     expenses = data.get("expenses", 0) # This is OpEx
     profit = data.get("net_profit", 0)
@@ -28,19 +30,31 @@ def build_dashboard_view(data: dict) -> dict:
     profit_color = "text-green-600" if profit >= 0 else "text-red-600"
     
     # KPI Cards
+    # Order: Gross Sales -> Returns -> Net Sales -> COGS -> Expenses -> Profit
     kpi_cards = [
         {
             "type": "card",
-            "props": {"title": "Total Revenue", "value": f"OMR {revenue:,.2f}", "icon": "trending-up", "className": "bg-white"}
+            "props": {"title": "Total Sales Revenue", "value": f"OMR {gross_sales:,.2f}", "icon": "trending-up", "className": "bg-white"}
         }
     ]
-    
-    if cogs > 0:
+
+    if returns > 0:
         kpi_cards.append({
             "type": "card",
-            "props": {"title": "Cost of Goods (COGS)", "value": f"OMR {cogs:,.2f}", "icon": "trending-down", "className": "bg-white"}
+            "props": {"title": "Total Returns", "value": f"OMR {returns:,.2f}", "icon": "corner-down-left", "valueClassName": "text-red-500", "className": "bg-white"}
         })
         
+    kpi_cards.append({
+            "type": "card",
+            "props": {"title": "Total Net Sales", "value": f"OMR {revenue:,.2f}", "icon": "bar-chart-2", "className": "bg-white"}
+    })
+    
+    # Costs
+    kpi_cards.append({
+        "type": "card",
+        "props": {"title": "Total Cost of Goods", "value": f"OMR {cogs:,.2f}", "icon": "package", "className": "bg-white"}
+    })
+    
     kpi_cards.append({
         "type": "card",
         "props": {"title": "Operating Expenses", "value": f"OMR {expenses:,.2f}", "icon": "trending-down", "className": "bg-white"}
@@ -52,11 +66,14 @@ def build_dashboard_view(data: dict) -> dict:
     })
     
     # Grid columns based on card count
-    grid_cols = "grid-cols-1 md:grid-cols-4" if len(kpi_cards) == 4 else "grid-cols-1 md:grid-cols-3"
+    # Grid columns based on card count
+    # User requested single row. We have up to 6 cards.
+    # We will force 6 columns on laptop screens and up (lg: 1024px+)
+    grid_cols = "grid-cols-2 md:grid-cols-3 lg:grid-cols-6"
 
     return {
         "type": "layout-grid",
-        "props": {"className": "p-8 max-w-7xl mx-auto space-y-8"},
+        "props": {"className": "p-8 max-w-full mx-auto space-y-8"}, # Expanded max-width
         "children": [
             # Header
             {
@@ -67,7 +84,7 @@ def build_dashboard_view(data: dict) -> dict:
             # KPI Cards Row
             {
                 "type": "layout-grid",
-                "props": {"className": f"grid {grid_cols} gap-6"},
+                "props": {"className": f"grid {grid_cols} gap-4"}, # Reduced gap for 6 items
                 "children": kpi_cards
             },
             

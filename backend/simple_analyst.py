@@ -154,7 +154,7 @@ def analyze_query(message: str, df: pd.DataFrame) -> dict:
         }
 
     # Intent 4: "Best Selling Products"
-    if "product" in msg or "selling" in msg or "item" in msg:
+    if ("product" in msg or "selling" in msg or "item" in msg) and "profit" not in msg:
          groupby_col = 'part number' if 'part number' in df.columns else 'description'
          
          # We want to show: Part Number, Description, Quantity, Revenue
@@ -256,23 +256,39 @@ def analyze_query(message: str, df: pd.DataFrame) -> dict:
 
         profit = rev - cogs - exp
         
-        # Prepare Cards
-        cards = [
-             {"type": "card", "props": {"title": "Revenue", "value": f"OMR {rev:,.2f}"}}
-        ]
+        # 4. Gross Sales & Returns (New extraction from logic if available)
+        gross_sales = df['gross_sales'].sum() if 'gross_sales' in df.columns else rev
+        sales_returns = df['sales_returns'].sum() if 'sales_returns' in df.columns else 0.0
+
+        # Prepare Cards in Pipeline Order
+        cards = []
         
-        if cogs > 0:
-            cards.append({"type": "card", "props": {"title": "Cost of Goods (COGS)", "value": f"OMR {cogs:,.2f}"}})
+        # Gross Sales
+        cards.append({"type": "card", "props": {"title": "Gross Sales", "value": f"OMR {gross_sales:,.2f}"}})
+        
+        # Returns (only if non-zero)
+        if sales_returns > 0:
+            cards.append({"type": "card", "props": {"title": "Returns", "value": f"OMR {sales_returns:,.2f}", "valueClassName": "text-red-500"}})
             
-        cards.append({"type": "card", "props": {"title": "Operating Expenses", "value": f"OMR {exp:,.2f}"}})
+        # Net Sales
+        cards.append({"type": "card", "props": {"title": "Net Sales", "value": f"OMR {rev:,.2f}"}})
+        
+        # COGS
+        cards.append({"type": "card", "props": {"title": "COGS", "value": f"OMR {cogs:,.2f}"}})
+            
+        # Expenses
+        cards.append({"type": "card", "props": {"title": "Op Expenses", "value": f"OMR {exp:,.2f}"}})
+        
+        # Net Profit
         cards.append({"type": "card", "props": {"title": "Net Profit", "value": f"OMR {profit:,.2f}", "valueClassName": "text-green-600" if profit >= 0 else "text-red-600"}})
 
         # Determine Grid Columns
-        cols = 4 if cogs > 0 else 3
+        # Use responsive grid up to 6 columns, triggering on lg (laptops)
+        cols = "grid-cols-2 md:grid-cols-3 lg:grid-cols-6"
 
         return {
             "type": "layout-grid",
-             "props": {"className": f"grid grid-cols-2 md:grid-cols-{cols} gap-4"},
+             "props": {"className": f"grid {cols} gap-4 w-full"}, # Full width grid
              "children": cards
         }
 
